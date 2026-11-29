@@ -251,7 +251,7 @@ from aiogram.types import KeyboardButton, ReplyKeyboardMarkup
 def main_kb() -> ReplyKeyboardMarkup:
     rows = [["👤 Профиль", "📋 Команды"],
             ["🎁 Бонус", "💼 Работа"],
-            ["🎮 Игры", "🏦 Казна"],
+            ["🎮 Игры", "🔗 Ссылка"],
             ["🏆 Топ", "💬 Чаты"]]
     return ReplyKeyboardMarkup(
         keyboard=[[KeyboardButton(text=t) for t in r] for r in rows],
@@ -275,7 +275,7 @@ COMMANDS_TEXT = (
     f"🏦 <b>Казна</b>\n{LINE}\n"
     "<code>казна</code> — баланс казны чата\n"
     "<code>казна n</code> — пополнить казну на n\n"
-    "<code>ссылка</code> — твоя ссылка-приглашение\n"
+    "<code>ссылка</code> — в лс бота: личная реф-ссылка, +2 000 за каждого друга\n"
     "<code>приглашения</code> — сколько ты пригласил"
 )
 
@@ -284,11 +284,42 @@ COMMANDS_TEXT = (
 # ============================ основное =====================================
 @dp.message(CommandStart())
 @dp.message(Command("help", "menu"))
-async def cmd_start(m: Message):
+async def cmd_start(m: Message, bot: Bot, command: CommandObject = None):
+    payload = (command.args or "") if command and command.command == "start" else ""
+    is_new = not db.user_exists(m.from_user.id)
     user(m)
+    if m.chat.type == "private" and is_new and payload.startswith("ref_") and payload[4:].isdigit():
+        inviter = int(payload[4:])
+        if inviter != m.from_user.id and db.user_exists(inviter) and db.ref_add(m.from_user.id, inviter):
+            db.add(inviter, REF_REWARD)
+            try:
+                await bot.send_message(
+                    inviter, f"🎉 По твоей ссылке пришёл {html.escape(uname(m.from_user))}!\n"
+                             f"+{fmt(REF_REWARD)} на баланс. Всего приглашено: {db.ref_count(inviter)}",
+                    parse_mode="HTML")
+            except Exception:
+                pass
     await m.answer(HELP_PAGES["main"], parse_mode="HTML", reply_markup=help_kb())
     if m.chat.type == "private":
         await m.answer("👇 Кнопки меню внизу", reply_markup=main_kb())
+
+
+REF_REWARD = 2000
+_bot_username: list = []
+
+
+async def cmd_myref(m: Message, bot: Bot):
+    """Личная реф-ссылка (в лс бота): +2000 за каждого, кто запустит бота по ней."""
+    user(m)
+    if not _bot_username:
+        _bot_username.append((await bot.get_me()).username)
+    link = f"https://t.me/{_bot_username[0]}?start=ref_{m.from_user.id}"
+    await m.answer(f"🔗 <b>ТВОЯ ССЫЛКА</b>\n{LINE}\n{link}\n\n"
+                   f"🎁 За каждого нового игрока, который запустит бота по ссылке, — "
+                   f"<b>{fmt(REF_REWARD)}</b>.\n"
+                   f"👥 Приглашено: <b>{db.ref_count(m.from_user.id)}</b>\n"
+                   f"💰 Заработано: <b>{fmt(db.ref_count(m.from_user.id) * REF_REWARD)}</b>",
+                   parse_mode="HTML", disable_web_page_preview=True)
 
 
 async def cmd_commands(m: Message):
@@ -900,7 +931,7 @@ async def cmd_chats(m: Message):
 @dp.message(Command("mylink"))
 async def cmd_mylink(m: Message, bot: Bot):
     if not is_group(m):
-        return await m.answer(GROUP_ONLY)
+        return await cmd_myref(m, bot)
     user(m)
     link = db.get_ref_link(m.chat.id, m.from_user.id)
     if not link:
@@ -1113,6 +1144,8 @@ async def kazna_text(m: Message, command: CommandObject, bot: Bot):
        казна 1000 чел        — (админ) 1000 за каждого приглашённого
        казна 10000 10 чел    — (админ) 10 000 за каждые 10 приглашённых
        казна 0 чел           — (админ) выключить награду"""
+    if not is_group(m):
+        return await cmd_myref(m, bot)
     args = (command.args or "").split()
     if not args:
         return await cmd_kazna(m)

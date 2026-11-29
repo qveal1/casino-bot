@@ -42,6 +42,9 @@ CREATE TABLE IF NOT EXISTS media (          -- file_id загруженных а
 CREATE TABLE IF NOT EXISTS daily (         -- чистый выигрыш игрока за игровой день
     day TEXT, uid INTEGER, net INTEGER DEFAULT 0, PRIMARY KEY (day, uid)
 );
+CREATE TABLE IF NOT EXISTS referrals (     -- личные приглашения по ссылке бота
+    invited INTEGER PRIMARY KEY, inviter INTEGER, ts REAL
+);
 CREATE TABLE IF NOT EXISTS pending_bets (   -- ставки текущего раунда (на случай перезапуска)
     chat_id INTEGER, uid INTEGER, amount INTEGER
 );
@@ -238,3 +241,14 @@ class DB:
         for t in ("daily", "quests", "pending_bets"):
             self._q(f"DELETE FROM {t}")
         self._q("UPDATE chats SET treasury=0")
+
+    # --- личные рефералы (ссылка бота в лс) ---
+    def user_exists(self, uid: int) -> bool:
+        return self.conn.execute("SELECT 1 FROM users WHERE id=?", (uid,)).fetchone() is not None
+
+    def ref_add(self, invited: int, inviter: int) -> bool:
+        cur = self._q("INSERT OR IGNORE INTO referrals VALUES (?,?,?)", (invited, inviter, time.time()))
+        return cur.rowcount == 1
+
+    def ref_count(self, inviter: int) -> int:
+        return self.conn.execute("SELECT COUNT(*) FROM referrals WHERE inviter=?", (inviter,)).fetchone()[0]
